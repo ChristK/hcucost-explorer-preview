@@ -1,11 +1,12 @@
 <!doctype html>
 <!--
-  web/index.html - hcucost web explorer (2026-11-08).
-  A static page: R runs in the visitor's browser with webR (WebAssembly, self-hosted in webr/); the page
-  installs hcucost and its dependencies from repo/ (both built by web/build_wasm.sh) and calls
-  hcu_predict() on the fitted models shipped in the package. Nothing runs on a server: any static
-  host (or `python3 -m http.server`) can serve this folder. sw.js caches the large files (R itself and
-  the packages) for repeat visits. Logic: app.js; R side: hcucost_web.R; styles: style.css.
+  web/index.html - hcucost web explorer (2026-11-08; user request: a more responsive page that avoids R
+  altogether; the first, webR page was retired on 2026-12-13).
+  The package's C++ core runs in the browser as WebAssembly (hcucore.wasm, built from core/hcucore.cpp by
+  build.sh) with the fitted models exported from the package (models/, export_models.R); engine.js ports
+  hcu_predict()'s R logic and gives its results (test/run_check.sh). The calculations run in background
+  workers (worker.js), several at once. Nothing runs on a server; sw.js caches the files, so the page also
+  works offline once opened. Interface: app.js, style.css (as the retired webR page).
 -->
 <html lang="en-GB">
 <head>
@@ -25,13 +26,12 @@
     <div id="startup" class="startup" aria-live="polite">
       <div class="bar" aria-hidden="true"><span id="startup-bar"></span></div>
       <ol class="steps">
-        <li data-step="0">Starting R in your browser</li>
-        <li data-step="1">Installing the R packages</li>
+        <li data-step="0">Loading the calculation engine</li>
         <li data-step="2">Reading the models</li>
         <li data-step="3">First calculation</li>
       </ol>
-      <p class="hint" id="startup-note">The first visit downloads about 28 MB (R and its packages); later
-        visits reuse most of it from your browser's cache.</p>
+      <p class="hint" id="startup-note">The first visit downloads about 2 MB (the calculation engine and
+        the models it needs); later visits use the copy kept by your browser.</p>
     </div>
     <p id="status" class="status" role="status" aria-live="polite"></p>
   </header>
@@ -182,7 +182,8 @@
               and social care, are not included.</li>
             <li><strong>Costs.</strong> NHS costs at 2019/20 prices: primary care contacts at PSSRU-based costs
               per contact; prescriptions at the Prescription Cost Analysis net ingredient cost per item; hospital
-              activity at the national schedules of NHS costs.</li>
+              activity at the national schedules of NHS costs, with outpatient procedures and radiotherapy priced
+              as such and adult critical care included.</li>
             <li><strong>Data.</strong> CPRD Aurum primary care records of people aged 20 to 100, linked to
               Hospital Episode Statistics, 2013 to 2019; practice patterns of 2019 (calendar year) or 2019/20
               (financial year).</li>
@@ -193,8 +194,8 @@
             <li><strong>Calculation.</strong> The averages are computed without simulation (the expected use
               is exact; the expected cost is computed to the precision shown). The spread comes from simulated
               people. Results are reproducible: the same profile always gives the same figures.</li>
-            <li><strong>Privacy.</strong> R runs in your browser and nothing you enter is sent anywhere. A copied
-              link contains the profiles entered.</li>
+            <li><strong>Privacy.</strong> The calculation runs in your browser and nothing you enter is sent
+              anywhere. A copied link contains the profiles entered.</li>
           </ul>
         </details>
         <p class="foot" id="foot"></p>
@@ -208,16 +209,16 @@
   </div>
 
   <footer class="page-foot">
-    <p>Proof of concept. Predictions of the hcucost models; R runs in the browser through
-      <a href="https://docs.r-wasm.org/webr/latest/">webR</a>.</p>
+    <p>Proof of concept. Predictions of the hcucost models, computed in your browser by the package's C++
+      core compiled to WebAssembly (no R needed).</p>
   </footer>
 <!--
-  web/deploy/gate.html - the password gate of the PREVIEW of the hcucost web explorer (2026-11-08; user
-  request: "very simple" protection while the page is being finalised; to be removed later).
+  web/deploy/gate.html - the password gate of the PREVIEW of the explorer (2026-11-08; adapted
+  from web/deploy/gate.html; the same password, and a remembered password works for both previews).
   encrypt.mjs inserts it into the preview's index.html in place of <script src="app.js">. The page's code
-  (app.js) and its R side (hcucost_web.R) are published only encrypted (AES-GCM; key from the password by
-  PBKDF2-SHA-256). The password decrypts them in the browser; nothing is sent anywhere. Not strong
-  security: webR and the R packages themselves are public files.
+  (app.js) is published only encrypted (AES-GCM; key from the password by PBKDF2-SHA-256) and decrypted in
+  the browser; nothing is sent anywhere. Not strong security: the calculation engine and the models are
+  public files.
 -->
 <div id="gate" class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
   <form id="gate-form" class="gate-box" autocomplete="on">
@@ -252,13 +253,11 @@
   }
   // decrypt app.js and hcucost_web.R with the password and run the app; throws on a wrong password
   async function unlock(pw) {
-    const [app, r] = await Promise.all(['app.js.enc', 'hcucost_web.R.enc'].map((f) => fetch(f).then((x) => x.json())));
+    const app = await fetch('app.js.enc').then((x) => x.json());
     const key = await deriveKey(pw, b64(app.salt), app.iter);
-    const dec = async (e) => new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(e.iv) }, key, b64(e.ct)));
-    const src = await dec(app);
-    window.HCUWEB_R_CODE = await dec(r);
-    // the app is run from a blob: its relative import of webR must become absolute
-    const code = src.replace("from './webr/webr.mjs'", `from '${new URL('webr/webr.mjs', window.location.href).href}'`);
+    const src = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(app.iv) }, key, b64(app.ct)));
+    // the app is run from a blob: the address of its workers must become absolute
+    const code = src.replace("new URL('worker.js', import.meta.url)", `new URL('worker.js', '${new URL('./', window.location.href).href}')`);
     document.getElementById('gate').remove();
     await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
   }

@@ -1,16 +1,16 @@
 // =============================================================================
-// web/sw.js - service worker of the hcucost web explorer (2026-11-08): keeps the page, webR's main files
-// (webr/: R.wasm, 12 MB, its worker and libraries) and the R packages (repo/) in the browser's cache, so
-// repeat visits start without downloading them again. Same-origin GET requests only. It cannot make the
-// page work offline: webR reads R's base library (webr/vfs/) through synchronous requests from its
-// worker, which service workers do not see (checked with test/sw_cache_probe.mjs); those files use the
-// browser's ordinary HTTP cache.
-// Strategy "stale while revalidate": answer from the cache when possible and refresh the cached copy
-// from the network in the background (so a rebuilt package reaches the visitor on the next visit).
-// Bump CACHE when the cached layout changes; old caches are deleted on activation.
+// web/sw.js - service worker of the web explorer (2026-11-08; adapted from the retired webR page's): keeps the page,
+// the calculation engine (hcucore.wasm, engine.js, worker.js) and the models it has used in the browser's
+// cache, so repeat visits start at once and the page works offline once it has been opened (every request
+// is an ordinary fetch, which the service worker sees; the retired webR page could not do this). Same-origin GET
+// requests only; "stale while revalidate": answer from the cache and refresh it in the background.
+// Its caches are named hcucost-web-*: it deletes only its own old ones.
 // =============================================================================
-const CACHE = 'hcucost-web-v1';
-const CORE = ['./', 'index.html', 'app.js', 'style.css', 'hcucost_web.R'];
+// v2 (2026-12-14): the shipped models changed (the follow-up model replaced the first bundles); a new name makes
+// the activate step below delete the old cache, so that no visitor mixes cached old model files with new ones
+const CACHE = 'hcucost-web-v2';
+const CORE = ['./', 'index.html', 'app.js', 'style.css', 'worker.js', 'engine.js', 'rng_r.js', 'hcucore.mjs', 'hcucore.wasm',
+              'models/CY/index.json', 'models/CY/A.json', 'models/CY/A.bin'];
 
 self.addEventListener('install', (event) => {
   // each file on its own: a missing one (e.g. the preview's encrypted app.js) must not stop the install
@@ -19,7 +19,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
+    for (const k of await caches.keys()) if (k.startsWith('hcucost-web-') && k !== CACHE) await caches.delete(k);
     await self.clients.claim();   // control the page that registered us, so its first visit is cached too
   })());
 });
