@@ -8,7 +8,9 @@
 // =============================================================================
 // v2 (2026-12-14): the shipped models changed (the follow-up model replaced the first bundles); a new name makes
 // the activate step below delete the old cache, so that no visitor mixes cached old model files with new ones
-const CACHE = 'hcucost-web-v2';
+// v3 (2026-12-14, hcucost 0.0.0.9002): the models were refitted after the short-stay correction of the costing; the
+// same reason for a new name
+const CACHE = 'hcucost-web-v3';
 const CORE = ['./', 'index.html', 'app.js', 'style.css', 'worker.js', 'engine.js', 'rng_r.js', 'hcucore.mjs', 'hcucore.wasm',
               'models/CY/index.json', 'models/CY/A.json', 'models/CY/A.bin'];
 
